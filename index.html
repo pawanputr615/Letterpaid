@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Editable Letter Pad (Edit → PDF)</title>
+  <!-- Google Font for clear Hindi rendering -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&display=swap" rel="stylesheet">
+  <!-- html2canvas + jsPDF (UMD builds) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    :root{
+      --a4w: 794px;  /* A4 at ~96dpi */
+      --a4h: 1123px;
+      --ink: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --paper: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body{
+      margin:0; background:#f3f4f6; color:var(--ink);
+      font-family: "Noto Sans Devanagari", sans-serif;
+    }
+    .app{ max-width:1100px; margin:24px auto; padding:16px; }
+    .card{
+      background:#fff; border-radius:16px; box-shadow:0 10px 25px rgba(0,0,0,.08);
+      padding:16px;
+    }
+    .toolbar{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 16px; }
+    .toolbar button, .toolbar input[type="file"], .toolbar select{
+      border:1px solid #e5e7eb; background:#fff; color:#111827;
+      padding:8px 10px; border-radius:10px; cursor:pointer;
+      font-weight:600; font-size:14px;
+    }
+    .toolbar button:hover{ background:#f9fafb; }
+    .toolbar .primary{ background:var(--accent); color:#fff; border-color:transparent; }
+    .toolbar .primary:hover{ filter:brightness(0.95); }
+    .toolbar .danger{ background:#ef4444; color:#fff; border-color:transparent; }
+
+    .sheet-wrap{ display:flex; justify-content:center; }
+    .sheet{
+      width: var(--a4w); min-height: var(--a4h); background:var(--paper);
+      border: 1px solid #e5e7eb; position:relative; padding: 36px 40px; margin: 12px 0; 
+      background-image: radial-gradient(rgba(0,0,0,0.04) 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+    .sheet .border{ position:absolute; inset:16px; border:2px solid #111827; border-radius:12px; pointer-events:none; }
+    .row{ display:flex; gap:12px; align-items:center; }
+    .space{ height:10px; }
+    .muted{ color: var(--muted); }
+
+    [contenteditable="true"]{ outline:2px dashed transparent; border-radius:8px; transition:outline-color .15s ease; }
+    [contenteditable="true"]:hover{ outline-color:#d1d5db; }
+    [contenteditable="true"]:focus{ outline-color: var(--accent); background: #eff6ff; }
+
+    .logo{ width:72px; height:72px; border-radius:8px; object-fit:contain; background:#f3f4f6; border:1px solid #e5e7eb; }
+
+    .h1{ font-weight:800; font-size:24px; }
+    .h2{ font-weight:700; font-size:18px; }
+    .h3{ font-weight:700; font-size:16px; }
+    .p{  font-size:14px; line-height:1.6; }
+
+    .grid{ display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+    .right{ text-align:right; }
+    .center{ text-align:center; }
+
+    .copy-list li{ margin:6px 0; }
+    .footer-sign{ margin-top:48px; display:flex; justify-content:flex-end; }
+    .sig-line{ border-top:1.5px solid #111827; width:240px; text-align:center; padding-top:4px; }
+    .note{ font-size:12px; color:#6b7280; }
+
+    @media print {
+      body{ background: #fff; }
+      .toolbar, .card.header, .note{ display:none !important; }
+      .sheet{ box-shadow:none; margin:0; border:0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card header" style="margin-bottom:12px">
+      <div class="toolbar">
+        <input id="logoInput" type="file" accept="image/*" />
+        <button onclick="execCmd('bold')"><b>B</b></button>
+        <button onclick="execCmd('italic')"><i>I</i></button>
+        <button onclick="execCmd('underline')"><u>U</u></button>
+        <button onclick="execCmd('justifyLeft')">Left</button>
+        <button onclick="execCmd('justifyCenter')">Center</button>
+        <button onclick="execCmd('justifyRight')">Right</button>
+        <select onchange="execCmd('formatBlock', this.value)">
+          <option value="P">Paragraph</option>
+          <option value="H1">Heading 1</option>
+          <option value="H2">Heading 2</option>
+          <option value="H3">Heading 3</option>
+        </select>
+        <button onclick="addCopyRow()">+ Copy (प्रतिलिपि) लाइन</button>
+        <button class="danger" onclick="clearAll()">Reset</button>
+        <button id="pdfBtn" class="primary" onclick="downloadPDF()">📄 PDF डाउनलोड करें</button>
+      </div>
+      <div class="note">सुझाव: सीधे पेज पर क्लिक करके टेक्स्ट एडिट करें। ऊपर दिये टूलबार से बोल्ड/इटैलिक/एलाइन्मेंट बदलें।</div>
+    </div>
+
+    <div class="sheet-wrap">
+      <div id="sheet" class="sheet" aria-label="Letter pad page">
+        <div class="border"></div>
+
+        <!-- Header -->
+        <div class="row">
+          <img id="logo" class="logo" alt="Logo" />
+          <div style="flex:1">
+            <div id="orgName" class="h1 center" contenteditable="true">राजकीय उच्च माध्यमिक विद्यालय, मेहरू (टोडारायसिंह)</div>
+            <div class="space"></div>
+            <div class="grid">
+              <div class="p" contenteditable="true"><b>क्रमांक:</b> ____ / ____</div>
+              <div class="p right" contenteditable="true"><b>दिनांक:</b> ____ / ____ / ____</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="space"></div><div class="space"></div>
+
+        <!-- Subject -->
+        <div id="subject" class="h2 center" contenteditable="true">उपस्थिति प्रमाण पत्र</div>
+
+        <div class="space"></div><div class="space"></div>
+
+        <!-- Body -->
+        <div id="body" class="p" contenteditable="true">
+          यह प्रमाणित किया जाता है ।
+        </div>
+
+        <!-- Signature -->
+        <div class="footer-sign">
+          <div>
+            <div id="signName" class="h3 center" contenteditable="true">प्रधानाचार्य</div>
+            <div id="signSchool" class="h3 center" contenteditable="true">रा. उ. मा. वि. मेहरू</div>
+          </div>
+        </div>
+
+        <!-- Copy to -->
+        <div class="space"></div>
+        <div class="h3">प्रतिलिपि (Copy to):</div>
+        <ul id="copyList" class="copy-list">
+          <li contenteditable="true" class="p">1. ________</li>
+          <li contenteditable="true" class="p">2. ________</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function execCmd(cmd, value = null){ document.execCommand(cmd, false, value); }
+
+    function addCopyRow(){
+      const ul = document.getElementById('copyList');
+      const li = document.createElement('li');
+      li.className = 'p';
+      li.contentEditable = 'true';
+      li.textContent = (ul.children.length + 1) + '. ________';
+      ul.appendChild(li);
+    }
+
+    function clearAll(){
+      document.querySelectorAll('[contenteditable="true"]').forEach(el => {
+        if(el.id === 'orgName') el.textContent = 'राजकीय उच्च माध्यमिक विद्यालय, मेहरू (टोडारायसिंह)';
+        else if(el.id === 'subject') el.textContent = 'उपस्थिति प्रमाण पत्र';
+        else if(el.id === 'body') el.innerHTML = 'यह प्रमाणित किया जाता है कि श्री/श्रीमती ________ निवासी ________ ने दिनांक ____ / ____ / ____ को विद्यालय में आयोजित ________ प्रशिक्षण/कार्यक्रम में भाग लिया।<br>प्रशिक्षण के दौरान निम्नलिखित विषयों पर जानकारी दी गई: (1) ________, (2) ________, (3) ________।<br>अतः यह उपस्थिति प्रमाणित की जाती है।';
+        else if(el.id === 'signName') el.textContent = 'प्रधानाचार्य';
+        else if(el.id === 'signSchool') el.textContent = 'रा. उ. मा. वि. मेहरू';
+        else el.textContent = '';
+      });
+      const ul = document.getElementById('copyList');
+      ul.innerHTML = '';
+      addCopyRow(); addCopyRow();
+      document.getElementById('logo').removeAttribute('src');
+    }
+
+    document.getElementById('logoInput').addEventListener('change', (e)=>{
+      const file = e.target.files && e.target.files[0];
+      if(!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { document.getElementById('logo').src = reader.result; };
+      reader.readAsDataURL(file);
+    });
+
+    async function downloadPDF(){
+      const sheet = document.getElementById('sheet');
+      if(!sheet){ alert('Sheet not found'); return; }
+
+      await document.fonts.ready;
+
+      const scale = 2;
+      const canvas = await html2canvas(sheet, { scale, backgroundColor: '#ffffff' });
+      const imgData = canvas.toDataURL('image/png');
+
+      const jsPDF = window.jspdf.jsPDF; // ✅ सही तरीका
+      const pdf = new jsPDF('p', 'mm', 'a4');
+
+      const a4w = pdf.internal.pageSize.getWidth();
+      const a4h = pdf.internal.pageSize.getHeight();
+      const imgW = a4w;
+      const imgH = canvas.height * imgW / canvas.width;
+
+      let heightLeft = imgH;
+      let position = 0;
+
+      pdf.addImage(imgData, 'PNG', 0, position, imgW, imgH);
+      heightLeft -= a4h;
+
+      while(heightLeft > 0){
+        pdf.addPage();
+        position = -(imgH - heightLeft);
+        pdf.addImage(imgData, 'PNG', 0, position, imgW, imgH);
+        heightLeft -= a4h;
+      }
+
+      pdf.save('letterpad.pdf');
+    }
+
+    window.execCmd = execCmd;
+    window.addCopyRow = addCopyRow;
+    window.clearAll = clearAll;
+    window.downloadPDF = downloadPDF;
+  </script>
+</body>
+</html>
